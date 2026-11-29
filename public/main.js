@@ -1,12 +1,13 @@
 import {
-  DEFAULT_RULES, DRAW_SIZE, NEW_PILE, WOOD_CARD, RANKS, OPEN_RANK, newRace, visibleCard, destinations,
-  legalMoves, woodCount, isBlocked, flipWood, play, score,
+  DEFAULT_RULES, DRAW_SIZE, NEW_PILE, WOOD_CARD, OPEN_RANK, newRace, visibleCard, destinations,
+  woodCount, isBlocked, flipWood, play, score,
 } from './engine.js';
 import { newMatch, recordRound, levelProgress } from './match.js';
 import { createProfileStore, normalizeName } from './profiles.js';
 import { showTally } from './tally.js';
 import { playSound, playVoice, setSoundEnabled, setVoicesEnabled, unlockSounds } from './sound.js';
-import { newRival, noticePileChange, settleRivalPlay, stepRival } from './rival-ai.js';
+import { newRival, noticePileChange, reactToContact, settleRivalPlay, stepRival } from './rival-ai.js';
+import { handContact, handPosition } from './hand-contact.js';
 import { chooseRivalNames, voiceForName } from './rival-names.js';
 
 const $ = selector => document.querySelector(selector);
@@ -50,6 +51,10 @@ let message;
 let installPrompt;
 let drag;
 let ignoreClicksUntil = 0;
+const placing = new Map();
+const withdrawing = new Map();
+let handFrame = 0;
+let lastHandFrame = 0;
 
 function readSetting(key, fallback) {
   try { return JSON.parse(localStorage.getItem(`overcurrent:${key}`)) ?? fallback; }
@@ -133,7 +138,7 @@ function makeGrip() {
   return hand;
 }
 
-function carryCard(visual, from, to, { duration = 350, delay = 0, fromAngle = 0, toAngle = 0, returnCard = false } = {}) {
+function carryCard(visual, from, to, { duration = 350, delay = 0, fromAngle = 0, toAngle = 0 } = {}) {
   if (motion.matches || !from?.width || !to?.width) return;
   const flight = document.createElement('div');
   flight.className = 'flight';
@@ -154,13 +159,7 @@ function carryCard(visual, from, to, { duration = 350, delay = 0, fromAngle = 0,
   const middleAngle = fromAngle * .42 + toAngle * .58 + (x < 0 ? -7 : 7);
   const middle = `translate(${x * .42}px, ${y * .42 - 7}px) rotate(${middleAngle}deg)`;
   const end = `translate(0, 0) rotate(${toAngle}deg)`;
-  const frames = returnCard ? [
-    { transform: start, opacity: 1 },
-    { transform: end, opacity: 1, offset: .47 },
-    { transform: end, opacity: 1, offset: .58 },
-    { transform: start, opacity: 1, offset: .94 },
-    { transform: start, opacity: 0 },
-  ] : [
+  const frames = [
     { transform: start, opacity: 1 },
     { transform: start, opacity: 1, offset: .2 },
     { transform: middle, opacity: 1, offset: .54 },
@@ -267,7 +266,7 @@ function showStack(container, pile, index) {
   }));
 }
 
-function renderPiles(targets, active) {
+function renderPiles(active) {
   const count = race.piles.length;
   const countChanged = count !== pileGrid.childElementCount;
   while (pileGrid.childElementCount > count) pileGrid.lastElementChild.remove();
@@ -280,15 +279,12 @@ function renderPiles(targets, active) {
       pileGrid.append(button);
     }
     const top = pile.cards.at(-1);
-    const useRankCue = top.rank < RANKS && !race.rules.sameColor && !race.rules.descending;
-    const cue = useRankCue ? `↑ ${top.rank + 1}` : `${top.rank} on top`;
-    const description = useRankCue ? `Play ${race.rules.anyColor ? '' : colors[top.suit] + ' '}${top.rank + 1}.` : '';
+    const cue = `${top.rank} on top`;
     showStack(button.querySelector('.pile-card'), pile, index);
     button.querySelector('.pile-cue').textContent = pile.closed ? 'Closed' : cue;
-    button.setAttribute('aria-label', pile.closed ? `Pile ${index + 1}, closed` : `Pile ${index + 1}, ${cardName(top)}. ${description}`.trim());
+    button.setAttribute('aria-label', pile.closed ? `Pile ${index + 1}, closed` : `Pile ${index + 1}, ${cardName(top)}`);
     button.disabled = !active || pile.closed;
     button.classList.toggle('closed', pile.closed);
-    button.classList.toggle('target', targets.includes(index));
   });
   $('#pile-count').textContent = count;
   $('#empty-table').hidden = !roundStarted || count !== 0;
@@ -308,7 +304,7 @@ function renderSeat(player, index, active) {
   seat.points.title = match.settings.rounds === null ? 'Round score' : `Round ${points} · Game ${gameTotal}`;
   seat.woodCount.textContent = wood;
   seat.blitzCount.textContent = blitz;
-  seat.stock.disabled = !human || !active || !wood;
+  seat.stock.disabled = !human || !active || !wood || handBusy(index);
   const woodAction = player.wood.length >= Math.min(DRAW_SIZE, wood) ? 'Flip Wood cards.' : 'Flip and reshuffle Wood cards.';
   seat.stock.setAttribute('aria-label', `Wood pile, ${wood} cards left, ${player.wood.length} in stock. ${human && wood ? woodAction : ''}`.trim());
   seat.stock.classList.toggle('stacked', player.wood.length > 1);
@@ -319,14 +315,13 @@ function renderSeat(player, index, active) {
 
   for (const [source, button] of seat.slots) {
     const card = visibleCard(player, source);
-    const options = active && human ? targetsFor(card) : [];
     const label = source === WOOD_CARD ? 'Flipped Wood card' : `Face-up card ${source + 1}`;
     showCard(button, card);
-    button.disabled = !human || !active || !card;
-    button.classList.toggle('playable', options.length > 0);
+    button.disabled = !human || !active || !card || handBusy(index);
+    button.classList.toggle('in-hand', placing.get(index)?.source === source || withdrawing.get(index)?.source === source);
     button.classList.toggle('selected', human && selected === source);
     button.classList.toggle('packet', source === WOOD_CARD && player.woodShown.length > 1);
-    button.setAttribute('aria-label', `${label}${card ? `, ${cardName(card)}` : ', empty'}${options.length ? ', playable' : ''}`);
+    button.setAttribute('aria-label', `${label}${card ? `, ${cardName(card)}` : ', empty'}`);
     if (human) button.setAttribute('aria-pressed', String(selected === source));
   }
 }
@@ -344,16 +339,12 @@ function updateClock() {
 
 function updateStatus() {
   updateClock();
-  const player = race.players[0];
-  const targets = targetsFor(visibleCard(player, selected));
   let hint = '';
   if (roundStarted) {
     if (blocked) hint = 'No legal moves. Restart from Pause.';
-    else if (targets.length) hint = drag?.ghost ? 'Release on the table to play.' : 'Choose a highlighted pile.';
-    else if (selected === WOOD_CARD) hint = 'Wait for a match or flip the Wood pile again.';
-    else if (legalMoves(player, race.piles, race.rules).length) hint = 'Drag a highlighted card, or tap a 1.';
-    else if (woodCount(player)) hint = 'Flip the Wood pile or wait for a match.';
-    else hint = 'Waiting for a match…';
+    else if (drag?.ghost) hint = 'Release on the table to play.';
+    else if (selected !== null) hint = 'Choose a pile for this card.';
+    else hint = 'Drag a card, or tap a 1 to open a pile.';
   }
   const text = message?.ends > timeNow() ? message.text : hint;
   if ($('#status').textContent !== text) $('#status').textContent = text;
@@ -363,16 +354,9 @@ function render() {
   const player = race.players[0];
   const active = canPlay();
   blocked = active && isBlocked(race);
-  const targets = active ? targetsFor(visibleCard(player, selected)) : [];
-  const canOpen = active && (selected === null
-    ? [...player.posts, visibleCard(player, WOOD_CARD)].some(card => card?.rank === OPEN_RANK)
-    : targets.includes(NEW_PILE));
-  renderPiles(targets, active);
+  renderPiles(active);
   race.players.forEach((racer, index) => renderSeat(racer, index, active));
-  newPileButton.disabled = !canOpen;
-  newPileButton.classList.toggle('ready', canOpen);
-  newPileButton.classList.toggle('target', targets.includes(NEW_PILE));
-  if (drag?.ghost) previewDrop(nearestTarget(drag.source, drag.clientX, drag.clientY));
+  newPileButton.disabled = !active || handBusy(0);
   updateStatus();
 }
 
@@ -397,9 +381,197 @@ function revealTransfer(card, from, button, { delay = 0, duration = 315, angle =
   revealOnArrival(button.firstElementChild, duration, delay);
 }
 
-function applyPlay(player, source, destination, cardId, from) {
+const handBusy = player => placing.has(player) || withdrawing.has(player);
+const pointOf = rect => ({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+
+function landingRect(destination) {
+  if (destination !== NEW_PILE) return pileGrid.children[destination]?.querySelector('.pile-card').getBoundingClientRect();
+
+  const area = pileGrid.getBoundingClientRect();
+  const count = race.piles.length + 1;
+  const gap = parseFloat(getComputedStyle(pileGrid).columnGap);
+  const fit = fitPiles(count, area.width, area.height, gap, 17);
+  if (!fit) return area;
+  const width = Math.max(1, fit.cardWidth);
+  const height = width * 7 / 5;
+  const cellWidth = Math.min(fit.availableWidth, Math.max(40, width + 14));
+  const cellHeight = Math.ceil(height) + 17;
+  const column = (count - 1) % fit.columns;
+  const row = fit.rows - 1;
+  const left = area.left + (area.width - (cellWidth + gap) * fit.columns + gap) / 2
+    + column * (cellWidth + gap) + (cellWidth - width) / 2;
+  const top = area.top + (area.height - (cellHeight + gap) * fit.rows + gap) / 2
+    + row * (cellHeight + gap) + 2;
+  return { left, top, width, height };
+}
+
+function startPlacement(player, source, destination, cardId, from, decision) {
+  if (handBusy(player)) return false;
   const seat = seats[player];
-  const origin = from ?? slotRect(seat.slots.get(source));
+  const card = visibleCard(race.players[player], source);
+  const target = landingRect(destination);
+  if (!target || !card || card.id !== cardId) return false;
+
+  const stock = slotRect(seat.slots.get(source));
+  const origin = from ?? stock;
+  const fromPoint = pointOf(origin);
+  const toPoint = pointOf(target);
+  const home = pointOf(stock);
+  const distance = Math.hypot(toPoint.x - fromPoint.x, toPoint.y - fromPoint.y);
+  const width = Math.max(23, Math.min(fromAngleWidth(seat, origin, from), target.width));
+  const distanceHome = Math.hypot(home.x - toPoint.x, home.y - toPoint.y) || 1;
+  const gripOffset = { x: (home.x - toPoint.x) / distanceHome * width * .29, y: (home.y - toPoint.y) / distanceHome * width * .29 };
+  const flight = document.createElement('div');
+  flight.className = 'flight placement-flight';
+  flight.setAttribute('aria-hidden', 'true');
+  const face = cardFace(card);
+  const grip = makeGrip();
+  const facing = Math.atan2(home.y - toPoint.y, home.x - toPoint.x) * 180 / Math.PI - 46;
+  grip.style.rotate = `${facing}deg`;
+  grip.style.left = `calc(50% + ${gripOffset.x}px)`;
+  grip.style.top = `calc(50% + ${gripOffset.y}px)`;
+  flight.style.width = `${width}px`;
+  flight.append(grip, face);
+  flight.hidden = motion.matches;
+  document.body.append(flight);
+  const start = performance.now();
+  if (!placing.size) lastHandFrame = start;
+  const offset = point => ({ x: point.x + gripOffset.x, y: point.y + gripOffset.y });
+  const move = {
+    player, source, destination, cardId, decision, flight, face, home, gripOffset,
+    from: offset(fromPoint), to: offset(toPoint), radius: Math.max(8, width * .39),
+    initialAngle: from ? -5 : seat.angle,
+    start, duration: Math.min(555, Math.max(260, 235 + distance * .78)),
+  };
+  placing.set(player, move);
+  paintHand(move, move.from, move.initialAngle);
+  if (!handFrame) handFrame = requestAnimationFrame(updateHands);
+  if (player === 0) selected = null;
+  render();
+  return true;
+}
+
+function fromAngleWidth(seat, rect, from) {
+  return seat.angle && !from ? rect.height : rect.width;
+}
+
+function paintHand(move, point, angle) {
+  move.flight.style.transform = `translate3d(${point.x - move.gripOffset.x}px, ${point.y - move.gripOffset.y}px, 0) translate(-50%, -50%)`;
+  move.face.style.rotate = `${angle}deg`;
+}
+
+function settlePlacement(move, applied, now) {
+  const bot = bots.find(rival => rival.player === move.player);
+  if (bot && move.decision) {
+    const moreWood = race.players[move.player].woodShown.length > 0;
+    settleRivalPlay(bot, move.decision, applied, moreWood, now);
+  }
+}
+
+function returnHand(move, when, hasCard) {
+  const point = handPosition(move, when);
+  placing.delete(move.player);
+  if (!hasCard) move.face.hidden = true;
+  move.flight.classList.toggle('returning-card', hasCard);
+  withdrawing.set(move.player, {
+    ...move, source: hasCard ? move.source : null, from: point,
+    to: { x: move.home.x + move.gripOffset.x, y: move.home.y + move.gripOffset.y },
+    start: when, duration: hasCard ? 225 : 170,
+  });
+}
+
+function handImpact(a, b, when) {
+  const hit = handPosition(a, when);
+  const box = table.getBoundingClientRect();
+  playSound('bump', { level: .8, pan: (hit.x - box.left) / box.width * 1.3 - .65 });
+  for (const move of [a, b]) {
+    returnHand(move, when, true);
+    settlePlacement(move, false, timeNow());
+    const bot = bots.find(rival => rival.player === move.player);
+    if (bot) reactToContact(bot, timeNow());
+  }
+  if (a.player === 0 || b.player === 0) announce('Hands bumped. Try the play again.');
+  renderRivals();
+  render();
+}
+
+function updateHands(now) {
+  handFrame = 0;
+  const live = [...placing.values()];
+  const events = [];
+  for (const [index, first] of live.entries()) {
+    const landing = first.start + first.duration;
+    if (landing <= now) events.push({ first, when: landing });
+    for (const second of live.slice(index + 1)) {
+      const when = handContact(first, second, lastHandFrame, now);
+      if (when !== null) events.push({ first, second, when });
+    }
+  }
+  lastHandFrame = now;
+  for (const { first, second, when } of events.sort((a, b) => a.when - b.when)) {
+    if (placing.get(first.player) !== first || (second && placing.get(second.player) !== second)) continue;
+    if (second) {
+      handImpact(first, second, when);
+      continue;
+    }
+    const applied = !first.decision?.mistake && commitPlacement(first.player, first.source, first.destination, first.cardId);
+    if (race.finisher !== null) return; // The round clears all outstanding hands.
+    returnHand(first, when, !applied);
+    settlePlacement(first, applied, timeNow());
+    if (!applied) {
+      playSound('catch', { level: .59, pan: seatPan[first.player] });
+      if (first.player === 0) announce('The card went back. Try another pile.');
+    }
+    render();
+  }
+  for (const move of placing.values()) {
+    const destination = landingRect(move.destination);
+    if (destination) {
+      const point = pointOf(destination);
+      const target = { x: point.x + move.gripOffset.x, y: point.y + move.gripOffset.y };
+      if (Math.hypot(target.x - move.to.x, target.y - move.to.y) > 5) {
+        move.from = handPosition(move, now);
+        move.duration = Math.max(115, move.start + move.duration - now);
+        move.start = now;
+        move.to = target;
+      }
+    }
+    const angle = move.initialAngle * Math.max(0, 1 - (now - move.start) / move.duration);
+    paintHand(move, handPosition(move, now), angle);
+  }
+  for (const [player, move] of withdrawing) {
+    if (now >= move.start + move.duration) {
+      move.flight.remove();
+      withdrawing.delete(player);
+      if (player === 0) render();
+      else renderSeat(race.players[player], player, canPlay());
+    } else {
+      paintHand(move, handPosition(move, now), 0);
+    }
+  }
+  if (placing.size || withdrawing.size) handFrame = requestAnimationFrame(updateHands);
+}
+
+function clearHands() {
+  if (handFrame) cancelAnimationFrame(handFrame);
+  handFrame = 0;
+  for (const move of placing.values()) {
+    move.flight.remove();
+    if (race?.finisher === null && move.decision) {
+      const bot = bots.find(rival => rival.player === move.player);
+      if (bot) {
+        bot.focus = move.decision;
+        bot.next = timeNow() + 120;
+      }
+    }
+  }
+  for (const move of withdrawing.values()) move.flight.remove();
+  placing.clear();
+  withdrawing.clear();
+}
+
+function commitPlacement(player, source, destination, cardId) {
+  const seat = seats[player];
   const blitzOrigin = slotRect(seat.blitz);
   const opening = destination === NEW_PILE;
   const index = opening ? race.piles.length : destination;
@@ -421,14 +593,8 @@ function applyPlay(player, source, destination, cardId, from) {
       (changed.y - point.y) / Math.max(1, view.height)));
     noticePileChange(bot, index, player, now, distance);
   }
-  const pile = race.piles[index];
-  const target = pileGrid.children[index].querySelector('.pile-card').lastElementChild;
-  const duration = 350;
-  const landing = motion.matches ? 0 : 294;
   const pan = seatPan[player];
-  playSound('place', { level: player === 0 ? .88 : .48, delay: landing, pan });
-  carryCard(pile.closed ? turningCard(card, false) : cardFace(card), origin, target.getBoundingClientRect(), { duration, fromAngle: seat.angle });
-  revealOnArrival(target, duration);
+  playSound('place', { level: player === 0 ? .88 : .48, pan });
   if (source !== WOOD_CARD) {
     const replacement = visibleCard(race.players[player], source);
     if (replacement) {
@@ -436,13 +602,14 @@ function applyPlay(player, source, destination, cardId, from) {
       playSound('flip', { level: player === 0 ? .54 : .26, delay: motion.matches ? 75 : 185, pan });
     }
   } else if (visibleCard(race.players[player], WOOD_CARD)) {
-    playSound('flip', { level: player === 0 ? .52 : .24, delay: landing + 55, pan });
+    playSound('flip', { level: player === 0 ? .52 : .24, delay: 55, pan });
   }
   if (race.finisher !== null) finishRace();
   return true;
 }
 
 function turnWood(player) {
+  if (handBusy(player)) return;
   const seat = seats[player];
   const origin = slotRect(seat.stock);
   const racer = race.players[player];
@@ -557,26 +724,6 @@ function renderRivals() {
   watched = nextWatched;
 }
 
-function rivalMiss(bot, move) {
-  const pile = pileGrid.children[move.pile];
-  const seat = seats[bot.player];
-  const card = visibleCard(race.players[bot.player], move.source);
-  if (!pile || card?.id !== move.cardId) return;
-  const source = seat.slots.get(move.source);
-  const target = pile.querySelector('.pile-card');
-  const duration = 560;
-  playSound('flip', { level: .22, delay: motion.matches ? 0 : 245, pan: seatPan[bot.player] });
-  carryCard(cardFace(card), slotRect(source), target.getBoundingClientRect(), { duration, fromAngle: seat.angle, returnCard: true });
-  if (!motion.matches) {
-    source.firstElementChild.animate([
-      { opacity: .28 }, { opacity: .28, offset: .88 }, { opacity: 1 },
-    ], { duration });
-  }
-  pile.animate([{ outline: '2px solid #e7a384', offset: 0 }, { outline: '2px solid transparent', offset: 1 }], {
-    delay: motion.matches ? 0 : 180, duration: 230,
-  });
-}
-
 function tick() {
   if (!race || startedAt === null || race.finisher !== null) return;
   const now = timeNow();
@@ -588,13 +735,11 @@ function tick() {
   if (blocked) return updateStatus();
 
   for (const bot of [...bots].sort((a, b) => a.next - b.next)) {
+    if (handBusy(bot.player)) continue;
     const move = stepRival(bot, race, now);
     if (move?.kind === 'flip') turnWood(bot.player);
-    if (move?.kind === 'play') {
-      const played = !move.mistake && applyPlay(bot.player, move.source, move.pile, move.cardId);
-      const moreWood = race.players[bot.player].woodShown.length > 0;
-      settleRivalPlay(bot, move, played, moreWood, now);
-      if (!played) rivalMiss(bot, move);
+    if (move?.kind === 'play' && !startPlacement(bot.player, move.source, move.pile, move.cardId, undefined, move)) {
+      settleRivalPlay(bot, move, false, false, now);
     }
     if (race.finisher !== null) return;
   }
@@ -611,6 +756,7 @@ function stopClock() {
   startedAt = null;
   clearInterval(timer);
   cancelDrag();
+  clearHands();
 }
 
 function resumeClock() {
@@ -711,9 +857,9 @@ function finishRace() {
 }
 
 function playFromSeat(source, pile, from) {
-  if (!canPlay()) return;
+  if (!canPlay() || handBusy(0)) return;
   const card = visibleCard(race.players[0], source);
-  if (card && applyPlay(0, source, pile, card.id, from)) return;
+  if (card && targetsFor(card).includes(pile) && startPlacement(0, source, pile, card.id, from)) return;
   announce(pile === NEW_PILE ? 'Play a 1 to open a pile.' : 'That card does not fit this pile.');
   render();
 }
@@ -747,26 +893,52 @@ function nearestTarget(source, x, y) {
   return best;
 }
 
-function previewDrop(target) {
-  const previous = table.querySelector('.drag-over');
-  if (previous !== target) previous?.classList.remove('drag-over');
-  target?.classList.add('drag-over');
-}
-
 function cancelDrag() {
   if (!drag) return false;
   const hadGhost = Boolean(drag.ghost);
   drag.button.classList.remove('dragging');
-  previewDrop(null);
   drag.ghost?.remove();
   if (hadGhost) selected = null;
   drag = null;
   return hadGhost;
 }
 
+function checkDraggingHand(origin, now) {
+  const { source, cardId, handPoint } = drag;
+  const current = pointOf(origin);
+  drag.handPoint = { ...current, at: now };
+  if (!handPoint || now <= handPoint.at || !placing.size) return;
+
+  const target = nearestTarget(source, current.x, current.y);
+  if (!target) return;
+  const pile = Number(target.dataset.pile);
+  const landing = pointOf(landingRect(pile));
+  const before = Math.hypot(landing.x - handPoint.x, landing.y - handPoint.y);
+  const after = Math.hypot(landing.x - current.x, landing.y - current.y);
+  if (after >= before - 1) return;
+
+  const start = Math.max(handPoint.at, now - 80);
+  const sweep = { from: handPoint, to: current, start, duration: now - start, linear: true,
+    radius: Math.max(8, origin.width * .39) };
+  let firstHit;
+  for (const rival of placing.values()) {
+    const when = handContact(sweep, rival, start, now);
+    if (when !== null && (!firstHit || when < firstHit.when)) firstHit = { rival, when };
+  }
+  if (!firstHit) return;
+
+  const point = handPosition(sweep, firstHit.when);
+  const contact = { left: point.x - origin.width / 2, top: point.y - origin.height / 2,
+    width: origin.width, height: origin.height };
+  cancelDrag();
+  ignoreClicksUntil = Infinity;
+  if (startPlacement(0, source, pile, cardId, contact)) handImpact(placing.get(0), firstHit.rival, firstHit.when);
+}
+
 table.addEventListener('pointerdown', event => {
   const button = event.target.closest('.south .play-card');
   if (!button || !event.isPrimary || event.button !== 0 || button.disabled || !canPlay()) return;
+  if (ignoreClicksUntil === Infinity) ignoreClicksUntil = 0;
   const source = sourceOf(button);
   drag = {
     id: event.pointerId, x: event.clientX, y: event.clientY, button, source,
@@ -796,7 +968,7 @@ table.addEventListener('pointermove', event => {
   }
   drag.ghost.style.left = `${event.clientX - drag.ghost.offsetWidth / 2}px`;
   drag.ghost.style.top = `${event.clientY - drag.ghost.offsetHeight / 2}px`;
-  previewDrop(nearestTarget(drag.source, event.clientX, event.clientY));
+  checkDraggingHand(drag.ghost.getBoundingClientRect(), performance.now());
 });
 
 table.addEventListener('pointerup', event => {
@@ -821,6 +993,10 @@ table.addEventListener('click', event => {
   if (!canPlay()) return;
   const cardButton = event.target.closest('.south .play-card');
   const keyboard = event.detail === 0;
+  if (!keyboard && ignoreClicksUntil === Infinity) {
+    ignoreClicksUntil = 0;
+    return;
+  }
   if (cardButton) {
     if (keyboard || performance.now() >= ignoreClicksUntil) activateCard(cardButton, keyboard);
     return;
@@ -1015,3 +1191,13 @@ updateInstallButton();
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(error => console.error('Offline setup failed', error));
 }
+
+for (const gesture of ['gesturestart', 'gesturechange']) {
+  document.addEventListener(gesture, event => event.preventDefault(), { passive: false });
+}
+document.addEventListener('wheel', event => {
+  if (event.ctrlKey || event.metaKey) event.preventDefault();
+}, { passive: false });
+document.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && ['+', '=', '-', '0'].includes(event.key)) event.preventDefault();
+});
