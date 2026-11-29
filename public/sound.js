@@ -5,6 +5,8 @@ const effects = {
   fan: ['fan'],
   place: ['place-1', 'place-2', 'place-3'],
   shuffle: ['shuffle'],
+  bump: ['bump'],
+  catch: ['catch'],
 };
 
 let enabled = true;
@@ -16,6 +18,10 @@ let voiceSource;
 const voiceNames = ['male', 'female'];
 const voiceLines = Object.keys(DIALOGUE);
 const voiceSlot = 2.25;
+const voiceLengths = {
+  male: [0.471, 0.496, 1.105, 0.386, 0.91, 0.448, 1.104, 1.802, 0.413, 1.051, 0.936, 1.054, 0.793, 1.131, 0.378, 0.939],
+  female: [0.494, 0.485, 0.999, 0.404, 1.018, 0.433, 1.582, 1.666, 0.654, 0.978, 0.973, 1.443, 0.841, 0.898, 0.382, 1.134],
+};
 let playback = 0;
 const clips = new Map();
 
@@ -85,7 +91,7 @@ export function playVoice(line, voice, { pan = 0, delay = 0 } = {}) {
     panner?.disconnect();
     if (voiceSource === source) voiceSource = null;
   };
-  source.start(context.currentTime + delay / 1000, index * voiceSlot, voiceSlot);
+  source.start(context.currentTime + delay / 1000, index * voiceSlot, voiceLengths[voice][index]);
 }
 
 export function playSound(effect, { level = 1, delay = 0, pan = 0 } = {}) {

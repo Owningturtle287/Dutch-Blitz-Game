@@ -93,7 +93,7 @@ test('unsuccessful Wood, slow Blitz progress and contested moves raise visible s
   noticePileChange(rival, 0, 0, 25000);
   assert.ok(rival.focus.contested);
   assert.equal(rival.stress, 82.1);
-  assert.match(rival.speech.text, /Shit|Damn it|crap|cursed|got there first/);
+  assert.match(rival.speech.text, /shit|Damn it|crap|cursed|beat me|hell|kidding|bastard/i);
   noticePileChange(rival, 0, 0, 25010);
   assert.equal(rival.stress, 82.1);
   settleRivalPlay(rival, { source: 0, pile: 0 }, true, false, 25500);

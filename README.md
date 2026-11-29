@@ -9,7 +9,7 @@ Dutch Blitz is a landscape, real-time card race for one player and up to three c
 - Flip three Wood cards at a time while enough remain. Playing the exposed card reveals the next one in the batch. You can wait for a match or flip again. If a draw runs out of stock, shuffle the unplayed Wood cards to finish the batch.
 - Score one point for each card you played to the table and lose two points for each card left in your Blitz pile.
 
-You sit at the bottom of the table. Drag a face-up card or the exposed Wood card onto the table to play it on the nearest eligible pile. You can also tap a 1 to open a pile. Settings can enable any-color runs, same-color matches, and descending plays for the next round.
+You sit at the bottom of the table. Drag a face-up card or the exposed Wood card onto the table to play it on the nearest eligible pile. You can also tap a 1 to open a pile. Two hands that meet while placing cards send both cards back to their original slots. Settings can enable any-color runs, same-color matches, and descending plays for the next round.
 
 Rivals inspect one card or pile at a time, miss some plays outside their focus, and recheck piles when their memory gets stale. Unsuccessful Wood draws, long stretches without clearing Blitz cards, and contested plays increase their visible stress. Quick and Expert look and react faster than Standard and are more likely to set up follow-on plays. Rival names and voices stay with the game across rounds. Spoken dialogue and card sounds each have their own setting.
 
@@ -29,4 +29,4 @@ On iPhone or iPad, open the site in Safari and tap **Share → Add to Home Scree
 
 Serve `public` with a local web server such as `python3 -m http.server 8000 --directory public`. Run the engine checks with `node --test`.
 
-Card sounds are adapted from [Casino Audio 1.1 by Kenney](https://kenney.nl/assets/casino-audio), released under [CC0 1.0](public/assets/audio/LICENSE.txt).
+Card sounds, including the impact and pullback, are adapted from [Casino Audio 1.1 by Kenney](https://kenney.nl/assets/casino-audio), released under [CC0 1.0](public/assets/audio/LICENSE.txt).

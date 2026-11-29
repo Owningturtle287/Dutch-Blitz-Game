@@ -7,9 +7,9 @@ const PACE = {
   expert: { look: 375, reach: 150, flip: 305, memory: 9900, notice: 1.26, search: 6, tactics: 1.65, slip: .72 },
 };
 const REACTIONS = [
-  ['comeOn', 'biscuit'],
-  ['damn', 'biscuit', 'cursed'],
-  ['shit', 'crap', 'damn', 'cursed'],
+  ['comeOn', 'biscuit', 'oof', 'nuts'],
+  ['damn', 'missed', 'stuck', 'cursed', 'nuts'],
+  ['shit', 'crap', 'damn', 'cursed', 'hell', 'missed'],
 ];
 
 const sample = (items, random) => items[Math.floor(random() * items.length)];
@@ -25,6 +25,13 @@ export function newRival(player, difficulty, start, random = Math.random) {
   };
 }
 
+function say(rival, options, now) {
+  const line = sample(options.filter(key => key !== rival.lastLine), rival.random);
+  rival.lastLine = line;
+  rival.speech = { line, text: DIALOGUE[line], until: now + 2350 };
+  rival.spokeAt = now;
+}
+
 function addStress(rival, delta, now, contested = false) {
   const before = rival.stress;
   rival.stress = Math.min(100, Math.max(0, before + delta));
@@ -32,11 +39,17 @@ function addStress(rival, delta, now, contested = false) {
   const crossed = [18, 39, 65].some(mark => before < mark && level >= mark);
   if (delta <= 0 || level < 18 || now - rival.spokeAt < 6700 || (!crossed && delta < 2.2)) return;
   const tier = level >= 65 ? 2 : level >= 39 ? 1 : 0;
-  const options = contested ? [...REACTIONS[tier], 'first'] : REACTIONS[tier];
-  const line = sample(options.filter(key => key !== rival.lastLine), rival.random);
-  rival.lastLine = line;
-  rival.speech = { line, text: DIALOGUE[line], until: now + 2350 };
-  rival.spokeAt = now;
+  const options = contested ? [...REACTIONS[tier], 'first', ...(tier === 2 ? ['bastard'] : [])] : REACTIONS[tier];
+  say(rival, options, now);
+}
+
+export function reactToContact(rival, now) {
+  addStress(rival, 1.6, now);
+  if (now - rival.spokeAt < 6800 || rival.random() > .62) return;
+  const lines = ['bump', 'hands', 'oof'];
+  if (rival.stress > 35) lines.push('hell', 'damn');
+  if (rival.stress > 65) lines.push('shit', 'bastard');
+  say(rival, lines, now);
 }
 
 function updateStress(rival, now) {
