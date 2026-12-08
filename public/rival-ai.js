@@ -20,7 +20,7 @@ export function newRival(player, difficulty, start, random = Math.random) {
     cards: new Map(), piles: new Map(), unread: new Set(), pileCount: 0, glance: null,
     rhythm: .90 + .20 * random(), patience: .85 + .30 * random(), watchedSinceFlip: 0,
     posts: shuffled(Array.from({ length: POST_SIZE }, (_, index) => index), random),
-    inspectWood: false, hasPacket: false, usedPacket: false, dryFlips: 0,
+    inspectWood: false, hasPacket: false, usedPacket: false, dryFlips: 0, failedPlays: 0,
     stress: 0, lastBlitz: start, stressAt: start, spokeAt: -Infinity, speech: null, lastLine: null,
   };
 }
@@ -81,10 +81,12 @@ export function settleRivalPlay(rival, move, played, moreWood, now) {
   if (!played) {
     if (move.pile !== NEW_PILE) rival.unread.add(move.pile);
     if (!move.contested) addStress(rival, 1.7, now);
-    rival.next = now + 485;
+    rival.failedPlays++;
+    rival.next = now + 270 + rival.random() * 620;
     return;
   }
 
+  rival.failedPlays = 0;
   rival.cards.delete(move.source);
   if (move.source === WOOD_CARD) {
     rival.inspectWood = moreWood;
@@ -176,6 +178,21 @@ function inspect(rival, focus, now) {
   rival.next = now + rival.pace.look * rival.rhythm + jitter + shift + rival.stress * 1.2;
 }
 
+function drawWood(rival, now) {
+  if (rival.hasPacket && !rival.usedPacket) {
+    rival.dryFlips++;
+    addStress(rival, (1 + Math.min(rival.dryFlips, 4) * .12) * Math.max(.16, 1 - rival.stress / 88), now);
+  }
+  rival.hasPacket = true;
+  rival.usedPacket = false;
+  rival.watchedSinceFlip = 0;
+  rival.failedPlays = 0;
+  rival.cards.delete(WOOD_CARD);
+  rival.inspectWood = true;
+  rival.next = now + rival.pace.flip * rival.rhythm + (rival.random() - .5) * 72 + rival.stress * .9;
+  return { kind: 'flip' };
+}
+
 export function stepRival(rival, state, now) {
   if (state.finisher !== null) return null;
   updateStress(rival, now);
@@ -211,8 +228,14 @@ export function stepRival(rival, state, now) {
     inspect(rival, { kind: 'card', source: WOOD_CARD }, now);
     return null;
   }
+  const wood = woodCount(player);
+  const searchBudget = rival.pace.search * rival.patience;
+  const canSearch = !wood || rival.watchedSinceFlip < Math.ceil(searchBudget + 3);
+  // A busy table or repeated collisions can keep a rival from reaching its Wood pile.
+  if (wood && rival.failedPlays >= 2) return drawWood(rival, now);
+
   const move = planMove(rival, state.rules, now);
-  if (move) {
+  if (move && (move.recheck === undefined || canSearch)) {
     if (move.recheck !== undefined) {
       inspect(rival, { kind: 'pile', pile: move.recheck, favored: true }, now);
       return null;
@@ -226,33 +249,20 @@ export function stepRival(rival, state, now) {
     return null;
   }
 
-  const wood = woodCount(player);
   for (const [index, observation] of rival.piles) {
     const revisit = pileWeight(rival, index, state.rules, now) > 1 ? 1 : 1.5;
     if (observation.top && now - observation.at > rival.pace.memory * revisit) rival.unread.add(index);
   }
-  if (rival.unread.size && rival.cards.size) {
+  if (canSearch && rival.unread.size && rival.cards.size) {
     const { index, weight } = choosePile(rival, state.rules, now);
-    const budget = rival.pace.search * rival.patience + (weight > 1.5 ? 1.5 : 0);
+    const budget = searchBudget + (weight > 1.5 ? 1.5 : 0);
     const flipChance = Math.min(.97, Math.max(.03, .28 + (rival.watchedSinceFlip - budget) * .19));
     if (!wood || rival.random() >= flipChance) {
       inspect(rival, { kind: 'pile', pile: index, favored: weight > 1.5 }, now);
       return null;
     }
   }
-  if (wood) {
-    if (rival.hasPacket && !rival.usedPacket) {
-      rival.dryFlips++;
-      addStress(rival, (1 + Math.min(rival.dryFlips, 4) * .12) * Math.max(.16, 1 - rival.stress / 88), now);
-    }
-    rival.hasPacket = true;
-    rival.usedPacket = false;
-    rival.watchedSinceFlip = 0;
-    rival.cards.delete(WOOD_CARD);
-    rival.inspectWood = true;
-    rival.next = now + rival.pace.flip * rival.rhythm + (rival.random() - .5) * 72 + rival.stress * .9;
-    return { kind: 'flip' };
-  }
+  if (wood) return drawWood(rival, now);
   rival.next = now + 180;
   return null;
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newRace, WOOD_CARD, NEW_PILE, flipWood } from '../public/engine.js';
+import { newRace, WOOD_CARD, NEW_PILE, flipWood, play } from '../public/engine.js';
 import { newRival, noticePileChange, settleRivalPlay, stepRival } from '../public/rival-ai.js';
 import { chooseRivalNames, voiceForName } from '../public/rival-names.js';
 
@@ -63,6 +63,56 @@ test('rivals look at each of their three posts and one pile at a time without re
   noticePileChange(rival, 1, 0, 8000, 0);
   for (let clock = 8000; clock < 9000; clock += 50) stepRival(rival, race, clock);
   assert.deepEqual(reads.slice(3), [1]);
+});
+
+test('long table scans still leave time to flip and play Wood', () => {
+  const piles = Array.from({ length: 16 }, () => stack(card(5, 'ember')));
+  const { race } = setup(piles);
+  const player = race.players[1];
+  player.wood = [card(3), card(4), card(5), card(6), card(7), card(1)];
+  const rival = newRival(1, 'standard', 0, () => .99);
+  rival.stress = 74;
+  let flips = 0;
+
+  for (let clock = 90000; clock < 120000; clock += 50) {
+    const move = stepRival(rival, race, clock);
+    if (move?.kind === 'flip') {
+      flips++;
+      flipWood(race, 1);
+    }
+    if (move?.kind === 'play') {
+      assert.equal(move.source, WOOD_CARD);
+      assert.ok(play(race, 1, move.source, move.pile, move.cardId));
+      break;
+    }
+  }
+
+  assert.equal(flips, 2);
+  assert.equal(player.played, 1);
+  assert.equal(player.blitz.length, 10);
+});
+
+test('repeated failed reaches send a rival back to its Wood pile', () => {
+  const { race, rival } = setup([stack(card(5))], [card(6), card(8), card(9)]);
+  const player = race.players[1];
+  player.wood = [card(2), card(3), card(1, 'tide')];
+  rival.random = () => .99;
+  let misses = 0;
+
+  for (let clock = 0; clock < 30000; clock += 50) {
+    const move = stepRival(rival, race, clock);
+    if (move?.kind === 'flip') flipWood(race, 1);
+    if (move?.kind !== 'play') continue;
+    if (move.source === WOOD_CARD) {
+      assert.ok(play(race, 1, move.source, move.pile, move.cardId));
+      break;
+    }
+    misses++;
+    settleRivalPlay(rival, move, false, false, clock);
+  }
+
+  assert.equal(misses, 2);
+  assert.equal(player.played, 1);
 });
 
 test('nearby ranks bias the scan without exposing the current pile tops', () => {

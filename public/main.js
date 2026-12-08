@@ -1054,7 +1054,7 @@ const savedPlayers = previous.players ?? (Number.isInteger(previous.opponents) ?
 if ([2, 3, 4].includes(savedPlayers)) setupForm.elements.players.value = String(savedPlayers);
 if (['standard', 'quick', 'expert'].includes(previous.difficulty)) setupForm.elements.difficulty.value = previous.difficulty;
 if (Number.isSafeInteger(previous.rounds) && previous.rounds > 0) roundsInput.value = previous.rounds;
-freePlay.checked = previous.rounds === null;
+setupForm.elements.mode.value = previous.rounds === null ? 'free' : 'match';
 roundsInput.disabled = freePlay.checked;
 nameInput.value = readSetting('player-name', '');
 
@@ -1105,7 +1105,9 @@ nameInput.addEventListener('input', () => {
   nameInput.setCustomValidity('');
   refreshProfileProgress();
 });
-freePlay.addEventListener('change', () => { roundsInput.disabled = freePlay.checked; });
+$('.mode-setting').addEventListener('change', () => {
+  roundsInput.disabled = freePlay.checked;
+});
 roundsInput.addEventListener('input', () => roundsInput.setCustomValidity(''));
 $('#profiles').addEventListener('click', () => {
   refreshProfiles();
