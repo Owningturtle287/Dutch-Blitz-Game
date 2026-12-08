@@ -19,7 +19,10 @@ const cardTemplate = $('#card-template').content.firstElementChild;
 const backTemplate = $('#back-template').content.firstElementChild;
 const seatTemplate = $('#seat-template').content.firstElementChild;
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
-const scheme = matchMedia('(display-mode: standalone)');
+const scheme = matchMedia('(display-mode: standalone), (display-mode: fullscreen)');
+const fullscreenDisplay = matchMedia('(display-mode: fullscreen)');
+const android = navigator.userAgentData?.platform === 'Android' || /Android/i.test(navigator.userAgent);
+if (android) document.documentElement.dataset.android = '';
 const colors = { spark: 'Yellow', tide: 'Blue', ember: 'Red', grove: 'Green' };
 const cornerArt = { spark: 'girl-corners', tide: 'boy-corners', ember: 'boy-corners', grove: 'girl-corners' };
 const toolNames = { wagon: 'wagon', pump: 'hand pump', barrel: 'barrel', plow: 'plow' };
@@ -53,6 +56,7 @@ let drag;
 let ignoreClicksUntil = 0;
 const placing = new Map();
 const withdrawing = new Map();
+const landingRects = new Map();
 let handFrame = 0;
 let lastHandFrame = 0;
 
@@ -143,14 +147,15 @@ function carryCard(visual, from, to, { duration = 350, delay = 0, fromAngle = 0,
   const flight = document.createElement('div');
   flight.className = 'flight';
   flight.setAttribute('aria-hidden', 'true');
-  const grip = makeGrip();
+  const grip = android ? null : makeGrip();
   const width = toAngle ? to.height : to.width;
   const height = toAngle ? to.width : to.height;
   Object.assign(flight.style, {
     left: `${to.left + (to.width - width) / 2}px`, top: `${to.top + (to.height - height) / 2}px`,
     width: `${width}px`, height: `${height}px`,
   });
-  flight.append(visual, grip);
+  flight.append(visual);
+  if (grip) flight.append(grip);
   document.body.append(flight);
   const x = from.left - to.left + (from.width - to.width) / 2;
   const y = from.top - to.top + (from.height - to.height) / 2;
@@ -167,7 +172,7 @@ function carryCard(visual, from, to, { duration = 350, delay = 0, fromAngle = 0,
     { transform: end, opacity: 0 },
   ];
   const animation = flight.animate(frames, { duration, delay, easing: 'ease-in-out' });
-  grip.animate([
+  grip?.animate([
     { transform: 'translate(25%, 30%)', opacity: 0 },
     { transform: 'translate(0)', opacity: 1, offset: .2 },
     { transform: 'translate(0)', opacity: 1, offset: .83 },
@@ -238,6 +243,7 @@ function fitPiles(count, width, height, gap, labelHeight) {
 }
 
 function layoutPiles() {
+  landingRects.clear();
   const { childElementCount: count, clientWidth: width, clientHeight: height } = pileGrid;
   if (!count || !width || !height) return;
   const gap = parseFloat(getComputedStyle(pileGrid).columnGap);
@@ -251,7 +257,6 @@ function layoutPiles() {
 
 function showStack(container, pile, index) {
   const top = pile.cards.at(-1);
-  if (container.dataset.card === top.id) return;
   container.dataset.card = top.id;
   const recent = pile.cards.slice(-3);
   const tilts = [-7, 6, -4, 7];
@@ -266,35 +271,45 @@ function showStack(container, pile, index) {
   }));
 }
 
+function renderPile(pile, index, active) {
+  let button = pileGrid.children[index];
+  if (!button) {
+    button = $('#pile-template').content.firstElementChild.cloneNode(true);
+    button.dataset.pile = index;
+    pileGrid.append(button);
+  }
+  const top = pile.cards.at(-1);
+  const stack = button.querySelector('.pile-card');
+  if (stack.dataset.card !== top.id) {
+    showStack(stack, pile, index);
+    button.querySelector('.pile-cue').textContent = pile.closed ? 'Closed' : `${top.rank} on top`;
+    button.setAttribute('aria-label', pile.closed ? `Pile ${index + 1}, closed` : `Pile ${index + 1}, ${cardName(top)}`);
+    button.classList.toggle('closed', pile.closed);
+  }
+  button.disabled = !active || pile.closed;
+}
+
+function renderPileCount() {
+  const count = race.piles.length;
+  $('#pile-count').textContent = count;
+  $('#empty-table').hidden = !roundStarted || count !== 0;
+  $('#empty-table').textContent = blocked ? 'No eligible cards remain.' : 'Play a 1 to open a pile.';
+}
+
 function renderPiles(active) {
   const count = race.piles.length;
   const countChanged = count !== pileGrid.childElementCount;
   while (pileGrid.childElementCount > count) pileGrid.lastElementChild.remove();
-
-  race.piles.forEach((pile, index) => {
-    let button = pileGrid.children[index];
-    if (!button) {
-      button = $('#pile-template').content.firstElementChild.cloneNode(true);
-      button.dataset.pile = index;
-      pileGrid.append(button);
-    }
-    const top = pile.cards.at(-1);
-    const cue = `${top.rank} on top`;
-    showStack(button.querySelector('.pile-card'), pile, index);
-    button.querySelector('.pile-cue').textContent = pile.closed ? 'Closed' : cue;
-    button.setAttribute('aria-label', pile.closed ? `Pile ${index + 1}, closed` : `Pile ${index + 1}, ${cardName(top)}`);
-    button.disabled = !active || pile.closed;
-    button.classList.toggle('closed', pile.closed);
-  });
-  $('#pile-count').textContent = count;
-  $('#empty-table').hidden = !roundStarted || count !== 0;
-  $('#empty-table').textContent = blocked ? 'No eligible cards remain.' : 'Play a 1 to open a pile.';
+  race.piles.forEach((pile, index) => renderPile(pile, index, active));
+  renderPileCount();
   if (countChanged) layoutPiles();
 }
 
-function renderSeat(player, index, active) {
+function renderSeat(index, active = canPlay()) {
   const seat = seats[index];
+  const player = race.players[index];
   const human = index === 0;
+  const busy = handBusy(index);
   const wood = woodCount(player);
   const blitz = player.blitz.length;
   const tool = toolNames[player.tool];
@@ -304,7 +319,7 @@ function renderSeat(player, index, active) {
   seat.points.title = match.settings.rounds === null ? 'Round score' : `Round ${points} · Game ${gameTotal}`;
   seat.woodCount.textContent = wood;
   seat.blitzCount.textContent = blitz;
-  seat.stock.disabled = !human || !active || !wood || handBusy(index);
+  seat.stock.disabled = !human || !active || !wood || busy;
   const woodAction = player.wood.length >= Math.min(DRAW_SIZE, wood) ? 'Flip Wood cards.' : 'Flip and reshuffle Wood cards.';
   seat.stock.setAttribute('aria-label', `Wood pile, ${wood} cards left, ${player.wood.length} in stock. ${human && wood ? woodAction : ''}`.trim());
   seat.stock.classList.toggle('stacked', player.wood.length > 1);
@@ -313,17 +328,19 @@ function renderSeat(player, index, active) {
   seat.blitz.classList.toggle('empty', blitz === 0);
   seat.blitz.setAttribute('aria-label', `Blitz pile, ${blitz} cards left, ${tool} backs`);
 
+  const inHand = (placing.get(index) ?? withdrawing.get(index))?.source;
   for (const [source, button] of seat.slots) {
     const card = visibleCard(player, source);
     const label = source === WOOD_CARD ? 'Flipped Wood card' : `Face-up card ${source + 1}`;
     showCard(button, card);
-    button.disabled = !human || !active || !card || handBusy(index);
-    button.classList.toggle('in-hand', placing.get(index)?.source === source || withdrawing.get(index)?.source === source);
+    button.disabled = !human || !active || !card || busy;
+    button.classList.toggle('in-hand', inHand === source);
     button.classList.toggle('selected', human && selected === source);
     button.classList.toggle('packet', source === WOOD_CARD && player.woodShown.length > 1);
     button.setAttribute('aria-label', `${label}${card ? `, ${cardName(card)}` : ', empty'}`);
     if (human) button.setAttribute('aria-pressed', String(selected === source));
   }
+  if (human) newPileButton.disabled = !active || busy;
 }
 
 function updateClock() {
@@ -351,12 +368,10 @@ function updateStatus() {
 }
 
 function render() {
-  const player = race.players[0];
   const active = canPlay();
   blocked = active && isBlocked(race);
   renderPiles(active);
-  race.players.forEach((racer, index) => renderSeat(racer, index, active));
-  newPileButton.disabled = !active || handBusy(0);
+  seats.forEach((_, index) => renderSeat(index, active));
   updateStatus();
 }
 
@@ -377,7 +392,8 @@ function revealOnArrival(face, duration, delay = 0) {
 
 function revealTransfer(card, from, button, { delay = 0, duration = 315, angle = 0 } = {}) {
   if (motion.matches) return;
-  carryCard(turningCard(card, true), from, slotRect(button), { delay, duration, fromAngle: angle, toAngle: angle });
+  const visual = android ? cardFace(card) : turningCard(card, true);
+  carryCard(visual, from, slotRect(button), { delay, duration, fromAngle: angle, toAngle: angle });
   revealOnArrival(button.firstElementChild, duration, delay);
 }
 
@@ -385,6 +401,14 @@ const handBusy = player => placing.has(player) || withdrawing.has(player);
 const pointOf = rect => ({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
 
 function landingRect(destination) {
+  if (!landingRects.has(destination)) {
+    const rect = measureLandingRect(destination);
+    if (rect) landingRects.set(destination, rect);
+  }
+  return landingRects.get(destination);
+}
+
+function measureLandingRect(destination) {
   if (destination !== NEW_PILE) return pileGrid.children[destination]?.querySelector('.pile-card').getBoundingClientRect();
 
   const area = pileGrid.getBoundingClientRect();
@@ -447,7 +471,8 @@ function startPlacement(player, source, destination, cardId, from, decision) {
   paintHand(move, move.from, move.initialAngle);
   if (!handFrame) handFrame = requestAnimationFrame(updateHands);
   if (player === 0) selected = null;
-  render();
+  renderSeat(player);
+  updateStatus();
   return true;
 }
 
@@ -489,10 +514,11 @@ function handImpact(a, b, when) {
     settlePlacement(move, false, timeNow());
     const bot = bots.find(rival => rival.player === move.player);
     if (bot) reactToContact(bot, timeNow());
+    renderSeat(move.player);
   }
   if (a.player === 0 || b.player === 0) announce('Hands bumped. Try the play again.');
   renderRivals();
-  render();
+  updateStatus();
 }
 
 function updateHands(now) {
@@ -514,15 +540,16 @@ function updateHands(now) {
       handImpact(first, second, when);
       continue;
     }
-    const applied = !first.decision?.mistake && commitPlacement(first.player, first.source, first.destination, first.cardId);
+    const applied = !first.decision?.mistake && commitPlacement(first, when);
     if (race.finisher !== null) return; // The round clears all outstanding hands.
-    returnHand(first, when, !applied);
     settlePlacement(first, applied, timeNow());
     if (!applied) {
+      returnHand(first, when, true);
+      renderSeat(first.player);
       playSound('catch', { level: .59, pan: seatPan[first.player] });
       if (first.player === 0) announce('The card went back. Try another pile.');
     }
-    render();
+    updateStatus();
   }
   for (const move of placing.values()) {
     const destination = landingRect(move.destination);
@@ -543,8 +570,7 @@ function updateHands(now) {
     if (now >= move.start + move.duration) {
       move.flight.remove();
       withdrawing.delete(player);
-      if (player === 0) render();
-      else renderSeat(race.players[player], player, canPlay());
+      renderSeat(player);
     } else {
       paintHand(move, handPosition(move, now), 0);
     }
@@ -570,20 +596,28 @@ function clearHands() {
   withdrawing.clear();
 }
 
-function commitPlacement(player, source, destination, cardId) {
+function commitPlacement(move, when) {
+  const { player, source, destination, cardId } = move;
   const seat = seats[player];
-  const blitzOrigin = slotRect(seat.blitz);
+  const blitzOrigin = source !== WOOD_CARD && !motion.matches ? slotRect(seat.blitz) : null;
   const opening = destination === NEW_PILE;
   const index = opening ? race.piles.length : destination;
   const card = play(race, player, source, destination, cardId);
   if (!card) return false;
+  returnHand(move, when, false);
   const now = timeNow();
   if (player === 0) {
     selected = null;
     message = null;
     if (opening) announce(`Opened pile ${index + 1}.`);
   }
-  render();
+  const active = canPlay();
+  const wasBlocked = blocked;
+  blocked = active && isBlocked(race);
+  renderSeat(player, active);
+  renderPile(race.piles[index], index, active);
+  if (opening || blocked !== wasBlocked) renderPileCount();
+  if (opening) layoutPiles();
   const changed = centerOf(pileGrid.children[index]);
   const view = pileGrid.getBoundingClientRect();
   for (const bot of bots) {
@@ -611,7 +645,7 @@ function commitPlacement(player, source, destination, cardId) {
 function turnWood(player) {
   if (handBusy(player)) return;
   const seat = seats[player];
-  const origin = slotRect(seat.stock);
+  const origin = motion.matches ? null : slotRect(seat.stock);
   const racer = race.players[player];
   const reshuffled = racer.wood.length < Math.min(DRAW_SIZE, woodCount(racer));
   const drawn = flipWood(race, player);
@@ -626,13 +660,20 @@ function turnWood(player) {
     const action = reshuffled ? 'Reshuffled Wood and flipped' : 'Flipped';
     announce(`${action} ${drawn.length} ${drawn.length === 1 ? 'card' : 'cards'}.`, 800);
   }
-  render();
+  renderSeat(player);
+  if (player === 0) updateStatus();
+  if (!origin) return;
+
   const receiver = seat.slots.get(WOOD_CARD);
   const top = drawn.at(-1);
-  for (let index = 0; index < drawn.length - 1; index++) {
-    carryCard(cardBack(top.tool), origin, slotRect(receiver), { delay: index * 55, duration: 215, fromAngle: seat.angle, toAngle: seat.angle });
+  const fanCards = android ? 0 : drawn.length - 1;
+  if (fanCards) {
+    const target = slotRect(receiver);
+    for (let index = 0; index < fanCards; index++) {
+      carryCard(cardBack(top.tool), origin, target, { delay: index * 55, duration: 215, fromAngle: seat.angle, toAngle: seat.angle });
+    }
   }
-  revealTransfer(top, origin, receiver, { delay: (drawn.length - 1) * 55, duration: 280, angle: seat.angle });
+  revealTransfer(top, origin, receiver, { delay: fanCards * 55, duration: 280, angle: seat.angle });
 }
 
 function showBubble(seat, text = '') {
@@ -784,8 +825,8 @@ function startRace() {
   setTableControls(false);
   $('#lobby').hidden = true;
   $('#arena').hidden = false;
+  landingRects.clear();
   createSeats();
-  render();
   resumeClock();
 }
 
@@ -799,6 +840,7 @@ function showSetup() {
   openDialog()?.close();
   $('#arena').hidden = true;
   $('#lobby').hidden = false;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   $('.start').focus();
 }
 
@@ -815,6 +857,7 @@ function nextRound() {
 
 function finishRace() {
   stopClock();
+  render();
   const result = recordRound(match, roundNumber, race.players.map(score));
   if (!result) return;
   setTableControls(true);
@@ -861,7 +904,8 @@ function playFromSeat(source, pile, from) {
   const card = visibleCard(race.players[0], source);
   if (card && targetsFor(card).includes(pile) && startPlacement(0, source, pile, card.id, from)) return;
   announce(pile === NEW_PILE ? 'Play a 1 to open a pile.' : 'That card does not fit this pile.');
-  render();
+  renderSeat(0);
+  updateStatus();
 }
 
 function activateCard(button, keyboard) {
@@ -870,7 +914,8 @@ function activateCard(button, keyboard) {
   if (card?.rank === OPEN_RANK) return playFromSeat(source, NEW_PILE);
   selected = keyboard && selected !== source ? source : null;
   if (!keyboard) announce('Drag the card onto the table.', 900);
-  render();
+  renderSeat(0);
+  updateStatus();
 }
 
 function nearestTarget(source, x, y) {
@@ -901,6 +946,11 @@ function cancelDrag() {
   if (hadGhost) selected = null;
   drag = null;
   return hadGhost;
+}
+
+function dragRect(x, y) {
+  const { width, height } = drag;
+  return { left: x - width / 2, top: y - height / 2, width, height };
 }
 
 function checkDraggingHand(origin, now) {
@@ -949,44 +999,50 @@ table.addEventListener('pointerdown', event => {
 
 table.addEventListener('pointermove', event => {
   if (drag?.id !== event.pointerId || !canPlay()) return;
-  drag.clientX = event.clientX;
-  drag.clientY = event.clientY;
+  const { clientX, clientY } = event;
   if (!drag.ghost) {
     if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 9) return;
-    const rect = slotRect(drag.button);
+    const { width, height } = slotRect(drag.button);
+    drag.width = width;
+    drag.height = height;
     drag.ghost = document.createElement('div');
     drag.ghost.className = 'flight drag-ghost';
     drag.ghost.setAttribute('aria-hidden', 'true');
-    drag.ghost.style.width = `${rect.width}px`;
+    drag.ghost.style.width = `${width}px`;
     drag.ghost.append(cardFace(visibleCard(race.players[0], drag.source)));
     if (!motion.matches) drag.ghost.append(makeGrip());
     document.body.append(drag.ghost);
     selected = drag.source;
     message = null;
     drag.button.classList.add('dragging');
-    render();
+    renderSeat(0);
+    updateStatus();
   }
-  drag.ghost.style.left = `${event.clientX - drag.ghost.offsetWidth / 2}px`;
-  drag.ghost.style.top = `${event.clientY - drag.ghost.offsetHeight / 2}px`;
-  checkDraggingHand(drag.ghost.getBoundingClientRect(), performance.now());
+  drag.ghost.style.transform = `translate3d(${clientX}px, ${clientY}px, 0) translate(-50%, -50%) rotate(-5deg)`;
+  checkDraggingHand(dragRect(clientX, clientY), performance.now());
 });
 
 table.addEventListener('pointerup', event => {
   if (drag?.id !== event.pointerId) return;
   if (!drag.ghost) return cancelDrag();
-  const { source, ghost, cardId } = drag;
-  const origin = ghost.getBoundingClientRect();
+  const { source, cardId } = drag;
+  const origin = dragRect(event.clientX, event.clientY);
   const sameCard = visibleCard(race.players[0], source)?.id === cardId;
   const target = sameCard ? nearestTarget(source, event.clientX, event.clientY) : null;
   ignoreClicksUntil = performance.now() + 350;
   cancelDrag();
   if (target) playFromSeat(source, Number(target.dataset.pile), origin);
-  else render();
+  else {
+    renderSeat(0);
+    updateStatus();
+  }
 });
 
 for (const eventName of ['pointercancel', 'lostpointercapture']) {
   table.addEventListener(eventName, event => {
-    if (drag?.id === event.pointerId && cancelDrag() && canPlay()) render();
+    if (drag?.id !== event.pointerId || !cancelDrag() || !canPlay()) return;
+    renderSeat(0);
+    updateStatus();
   });
 }
 table.addEventListener('click', event => {
@@ -1016,6 +1072,7 @@ table.addEventListener('click', event => {
 });
 
 new ResizeObserver(layoutPiles).observe(pileGrid);
+window.addEventListener('resize', layoutPiles);
 
 function showDialog(dialog) {
   if (openDialog()) return;
@@ -1140,6 +1197,10 @@ setupForm.addEventListener('submit', event => {
   saveSetting('setup', settings);
   saveSetting('player-name', profile.name);
   unlockSounds();
+  if (android) {
+    nameInput.blur();
+    enterFullscreen();
+  }
   beginMatch({ ...settings, name: profile.name });
 });
 
@@ -1154,7 +1215,10 @@ for (const button of [$('#settings'), $('#lobby-settings')]) {
     showDialog($('#settings-dialog'));
   });
 }
-$('#pause').addEventListener('click', () => showDialog($('#pause-dialog')));
+$('#pause').addEventListener('click', () => {
+  $('#fullscreen-status').hidden = true;
+  showDialog($('#pause-dialog'));
+});
 $('#resume').addEventListener('click', () => $('#pause-dialog').close());
 $('#restart').addEventListener('click', startRace);
 $('#exit').addEventListener('click', showSetup);
@@ -1166,6 +1230,42 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) stopClock();
   else resumeClock();
 });
+
+async function enterFullscreen() {
+  if (fullscreenDisplay.matches || document.fullscreenElement) return true;
+  if (!document.fullscreenEnabled) return false;
+  try {
+    await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+  } catch {
+    return false;
+  }
+  if (android) screen.orientation?.lock?.('landscape').catch(() => {});
+  return true;
+}
+
+const fullscreenButton = $('#fullscreen');
+function updateFullscreenButton() {
+  const fullscreen = Boolean(document.fullscreenElement);
+  fullscreenButton.hidden = !android || !document.fullscreenEnabled || (fullscreenDisplay.matches && !fullscreen);
+  fullscreenButton.textContent = fullscreen ? 'Exit fullscreen' : 'Enter fullscreen';
+}
+
+fullscreenButton.addEventListener('click', async () => {
+  const status = $('#fullscreen-status');
+  status.hidden = true;
+  if (document.fullscreenElement) {
+    await document.exitFullscreen().catch(() => {});
+  } else if (!(await enterFullscreen())) {
+    status.textContent = 'Fullscreen is unavailable in this browser.';
+    status.hidden = false;
+  }
+});
+document.addEventListener('fullscreenchange', () => {
+  updateFullscreenButton();
+  layoutPiles();
+});
+fullscreenDisplay.addEventListener('change', updateFullscreenButton);
+updateFullscreenButton();
 
 function updateInstallButton() {
   $('#install').hidden = scheme.matches || navigator.standalone === true;
