@@ -16,61 +16,64 @@
 </head>
 <body>
   <div class="app">
-    <header class="masthead">
-      <div class="wordmark"><span class="brand-mark" aria-hidden="true">ϟ</span> Dutch Blitz <span class="version">v1.1.0</span></div>
-      <nav aria-label="Game controls">
-        <button class="ghost" id="install" type="button">Install <span aria-hidden="true">↗</span></button>
-        <button class="ghost" id="lobby-settings" type="button">Settings</button>
-        <button class="ghost" id="lobby-rules" type="button" aria-label="How to play">Rules <span aria-hidden="true">?</span></button>
-      </nav>
-    </header>
-
     <main>
       <section class="lobby" id="lobby" aria-labelledby="lobby-title">
-        <div class="lobby-art" aria-hidden="true">
-          <div class="art-orbit"></div>
+        <div class="lobby-hero">
+          <div class="lobby-intro">
+            <h1 id="lobby-title">Dutch <span>Blitz</span></h1>
+            <p>Empty your Blitz pile before your rivals.</p>
+          </div>
+          <div class="lobby-art" aria-hidden="true"></div>
+          <nav class="lobby-nav" aria-label="Game information and settings">
+            <button class="ghost" id="lobby-rules" type="button" aria-label="How to play">Rules</button>
+            <button class="ghost" id="lobby-settings" type="button">Settings</button>
+            <button class="ghost" id="install" type="button">Install</button>
+          </nav>
         </div>
-        <div class="lobby-copy">
-          <h1 id="lobby-title">Dutch<br> <span>Blitz</span></h1>
-          <p>Race to empty your Blitz pile. Build shared piles in order and color.</p>
-          <form id="setup">
-            <div class="profile-setup">
-              <label class="field-label" for="profile-name">Player name</label>
-              <div class="name-entry">
-                <input class="text-field" type="text" id="profile-name" name="playerName" list="profile-names" maxlength="24" required autocomplete="off" autocapitalize="words">
-                <datalist id="profile-names"></datalist>
-                <button type="button" class="ghost" id="profiles">Profiles</button>
-              </div>
-              <div class="xp-meter" id="setup-progress" hidden>
-                <div><strong class="profile-level"></strong><span class="profile-xp"></span></div>
-                <progress aria-label="Level progress"></progress>
-              </div>
+        <form id="setup" aria-labelledby="setup-title">
+          <h2 id="setup-title">Game setup</h2>
+          <div class="profile-setup">
+            <label class="field-label" for="profile-name">Player name</label>
+            <div class="name-entry">
+              <input class="text-field" type="text" id="profile-name" name="playerName" list="profile-names" maxlength="24" required autocomplete="off" autocapitalize="words" placeholder="Enter your name">
+              <datalist id="profile-names"></datalist>
+              <button type="button" class="ghost" id="profiles">Profiles</button>
             </div>
-            <fieldset class="player-setting">
-              <legend>Players</legend>
+            <div class="xp-meter" id="setup-progress" hidden>
+              <div><strong class="profile-level"></strong><span class="profile-xp"></span></div>
+              <progress aria-label="Level progress"></progress>
+            </div>
+          </div>
+          <fieldset class="player-setting">
+            <legend>Players</legend>
+            <div class="segments">
+              <label><input type="radio" name="players" value="2"><span>2</span></label>
+              <label><input type="radio" name="players" value="3"><span>3</span></label>
+              <label><input type="radio" name="players" value="4" checked><span>4</span></label>
+            </div>
+          </fieldset>
+          <fieldset class="difficulty-setting">
+            <legend>Difficulty</legend>
+            <div class="segments">
+              <label><input type="radio" name="difficulty" value="standard" checked><span>Standard</span></label>
+              <label><input type="radio" name="difficulty" value="quick"><span>Quick</span></label>
+              <label><input type="radio" name="difficulty" value="expert"><span>Expert</span></label>
+            </div>
+          </fieldset>
+          <div class="round-setting">
+            <fieldset class="mode-setting">
+              <legend>Game mode</legend>
               <div class="segments">
-                <label><input type="radio" name="players" value="2"><span>2</span></label>
-                <label><input type="radio" name="players" value="3"><span>3</span></label>
-                <label><input type="radio" name="players" value="4" checked><span>4</span></label>
+                <label><input type="radio" name="mode" value="match" checked><span>Match</span></label>
+                <label><input type="radio" name="mode" value="free" id="free-play"><span>Free Play</span></label>
               </div>
             </fieldset>
-            <fieldset class="difficulty-setting">
-              <legend>Difficulty</legend>
-              <div class="segments">
-                <label><input type="radio" name="difficulty" value="standard" checked><span>Standard</span></label>
-                <label><input type="radio" name="difficulty" value="quick"><span>Quick</span></label>
-                <label><input type="radio" name="difficulty" value="expert"><span>Expert</span></label>
-              </div>
-            </fieldset>
-            <div class="round-setting">
-              <label class="field-label rounds-label" for="rounds">Rounds
-                <input class="text-field" type="number" id="rounds" name="rounds" min="1" value="3" required>
-              </label>
-              <label class="free-label"><input type="checkbox" id="free-play" name="freePlay"> Free Play</label>
-            </div>
-            <button class="primary start" type="submit">Start game <span aria-hidden="true">→</span></button>
-          </form>
-        </div>
+            <label class="field-label rounds-label" for="rounds">Rounds
+              <input class="text-field" type="number" id="rounds" name="rounds" min="1" value="3" required>
+            </label>
+          </div>
+          <button class="primary start" type="submit">Start game <span aria-hidden="true">→</span></button>
+        </form>
       </section>
 
       <section class="arena" id="arena" aria-label="Race table" hidden>
@@ -138,6 +141,11 @@
     </form>
     <details class="changelog">
       <summary>Changelog</summary>
+      <h3>1.1.1</h3>
+      <ul>
+        <li>Redesigned landscape game setup and spaced out the side seats.</li>
+        <li>Rivals keep cycling their Wood piles during long rounds.</li>
+      </ul>
       <h3>1.1.0</h3>
       <ul>
         <li>Hands can bump while placing cards. Both cards return to their slots.</li>
